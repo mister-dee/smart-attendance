@@ -1,0 +1,78 @@
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <SPI.h>
+#include <MFRC522.h>
+
+// ====== WiFi Credentials ======
+const char* ssid = "Dhanush";        // Your hotspot name
+const char* password = "dhanush1234"; // Your hotspot password
+
+// ====== Flask Server URL ======
+const char* serverURL = "http://10.27.40.247:5000/rfid"; // Flask server IP
+
+// ====== RFID Setup ======
+#define SS_PIN 5   // SDA pin for MFRC522
+#define RST_PIN 27 // RST pin for MFRC522
+MFRC522 rfid(SS_PIN, RST_PIN);
+
+void setup() {
+  Serial.begin(115200);
+  SPI.begin();
+  rfid.PCD_Init();
+
+  // Connect to WiFi
+  WiFi.begin(ssid, password);
+  Serial.print("Connecting to WiFi");
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println("\nConnected!");
+  Serial.print("ESP32 IP Address: ");
+  Serial.println(WiFi.localIP());
+}
+
+void loop() {
+  // Check for new RFID card
+  if (!rfid.PICC_IsNewCardPresent() || !rfid.PICC_ReadCardSerial()) {
+    delay(50);
+    return;
+  }
+
+  // Read UID and format with spaces
+  String uid = "";
+  for (byte i = 0; i < rfid.uid.size; i++) {
+    if (i > 0) uid += " ";            // Add space between bytes
+    if (rfid.uid.uidByte[i] < 0x10) uid += "0"; // Leading zero
+    uid += String(rfid.uid.uidByte[i], HEX);
+  }
+  uid.toUpperCase(); // Match database format
+
+  Serial.print("Card UID: ");
+  Serial.println(uid);
+
+  // Send UID to Flask server via HTTP POST
+  if (WiFi.status() == WL_CONNECTED) {
+    HTTPClient http;
+    http.begin(serverURL);
+    http.addHeader("Content-Type", "application/json");
+
+    String requestBody = "{\"uid\": \"" + uid + "\"}";
+    int httpResponseCode = http.POST(requestBody);
+
+    if (httpResponseCode > 0) {
+      String response = http.getString();
+      Serial.print("Server Response: ");
+      Serial.println(response);
+    } else {
+      Serial.print("Error sending POST: ");
+      Serial.println(httpResponseCode);
+    }
+
+    http.end();
+  } else {
+    Serial.println("WiFi Disconnected");
+  }
+
+  delay(2000); // Small delay to avoid duplicate scans
+}
